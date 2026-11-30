@@ -131,10 +131,37 @@ class GlpiClient
             'system_mac' => ''];
     }
 
+    /** Champs communs d'un élément du parc, indépendants du port réseau par lequel il est retrouvé. */
+    private function assetItem(string $itemtype, array $a): array
+    {
+        $u = $a['user'] ?? null;
+        // le nom de modèle remonté par l'agent commence souvent par le fabricant (« HP ZBook… »)
+        $maker = (string) ($a['manufacturer']['name'] ?? '');
+        $model = (string) ($a['model']['name'] ?? '');
+        return [
+            'itemtype' => $itemtype,
+            'type_label' => self::TYPES[$itemtype],
+            'id' => $a['id'],
+            'name' => (string) $a['name'],
+            'kind' => (string) ($a['type']['name'] ?? ''),
+            'model' => $maker !== '' && stripos($model, $maker) === 0 ? $model : trim("{$maker} {$model}"),
+            'serial' => (string) ($a['serial'] ?? ''),
+            'user' => $u ? (trim(($u['firstname'] ?? '') . ' ' . ($u['realname'] ?? '')) ?: (string) $u['username']) : '',
+            'contact' => (string) ($a['contact'] ?? ''),
+            'location' => (string) ($a['location']['completename'] ?? ''),
+            'status' => (string) ($a['status']['name'] ?? ''),
+            'inventory' => (string) ($a['last_inventory_update'] ?? ''),
+            'url' => $this->itemUrl($itemtype, (int) $a['id']),
+        ];
+    }
+
     /**
      * Inventaire indexé par adresse MAC : élément du parc qui possède une carte réseau avec cette adresse.
      * Une même MAC peut figurer sur plusieurs éléments (station d'accueil, adaptateur USB passé d'un PC à
-     * l'autre) : on garde l'élément inventorié le plus récemment.
+     * l'autre) : on garde l'élément inventorié le plus récemment. Indexé aussi par nom (« by_name ») pour
+     * les cas où l'appareil est connu de GLPI mais sous une autre adresse MAC que celle vue sur le réseau
+     * (carte réseau non déclarée, station d'accueil…) : Inventory l'utilise en repli sur le nom appris en
+     * LLDP/Wi-Fi quand la MAC ne correspond à rien.
      */
     public function collect(): array
     {
@@ -151,6 +178,10 @@ class GlpiClient
         }
         $ports = $this->all('NetworkPort', 'name mac itemtype items_id is_deleted');
         $macs = [];
+        // MAC déjà déclarées dans GLPI pour chaque élément, même sans correspondance réseau : affichées en
+        // comparaison quand l'appareil n'est retrouvé que par son nom (repli d'Inventory), pour distinguer
+        // une MAC absente d'une MAC simplement différente de celle vue sur le réseau.
+        $registeredMacs = [];
         foreach ($ports as $p) {
             $mac = AosCxClient::normMac((string) ($p['mac'] ?? ''));
             $a = $assets[$p['itemtype']][$p['items_id']] ?? null;
@@ -158,33 +189,30 @@ class GlpiClient
                 || $mac === '00:00:00:00:00:00') {
                 continue;
             }
-            $u = $a['user'] ?? null;
-            // le nom de modèle remonté par l'agent commence souvent par le fabricant (« HP ZBook… »)
-            $maker = (string) ($a['manufacturer']['name'] ?? '');
-            $model = (string) ($a['model']['name'] ?? '');
-            $item = [
-                'itemtype' => $p['itemtype'],
-                'type_label' => self::TYPES[$p['itemtype']],
-                'id' => $a['id'],
-                'name' => (string) $a['name'],
-                'kind' => (string) ($a['type']['name'] ?? ''),
-                'model' => $maker !== '' && stripos($model, $maker) === 0 ? $model : trim("{$maker} {$model}"),
-                'serial' => (string) ($a['serial'] ?? ''),
-                'user' => $u ? (trim(($u['firstname'] ?? '') . ' ' . ($u['realname'] ?? '')) ?: (string) $u['username']) : '',
-                'contact' => (string) ($a['contact'] ?? ''),
-                'location' => (string) ($a['location']['completename'] ?? ''),
-                'status' => (string) ($a['status']['name'] ?? ''),
-                'inventory' => (string) ($a['last_inventory_update'] ?? ''),
-                'port' => (string) ($p['name'] ?? ''),
-                'url' => $this->itemUrl($p['itemtype'], (int) $a['id']),
-            ];
+            $registeredMacs["{$p['itemtype']}:{$p['items_id']}"][$mac] = true;
+            $item = $this->assetItem($p['itemtype'], $a) + ['port' => (string) ($p['name'] ?? '')];
             $cur = $macs[$mac] ?? null;
             if ($cur === null || $item['inventory'] > $cur['inventory']) {
                 $macs[$mac] = $item;
             }
         }
+        $byName = [];
+        foreach ($assets as $type => $items) {
+            foreach ($items as $a) {
+                $name = strtolower(trim((string) $a['name']));
+                if ($name === '') {
+                    continue;
+                }
+                $item = $this->assetItem($type, $a) + ['port' => '',
+                    'registered_macs' => array_keys($registeredMacs["{$type}:{$a['id']}"] ?? [])];
+                $cur = $byName[$name] ?? null;
+                if ($cur === null || $item['inventory'] > $cur['inventory']) {
+                    $byName[$name] = $item;
+                }
+            }
+        }
         return ['glpi' => ['url' => $this->url, 'assets' => array_sum(array_map('count', $assets)),
-            'macs' => $macs]];
+            'macs' => $macs, 'by_name' => $byName]];
     }
 
     public function logout(): void

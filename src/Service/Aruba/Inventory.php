@@ -317,11 +317,32 @@ class Inventory
 
         $wifi = self::wifi($wifiCfgs, $raw, $switches, $allMacs, $best, $arp, $history, $now);
 
-        // GLPI : fiche du parc de chaque appareil vu (maintenant ou dans l'historique), par adresse MAC
+        // GLPI : fiche du parc de chaque appareil vu (maintenant ou dans l'historique), par adresse MAC,
+        // avec repli sur le nom (LLDP/Wi-Fi) quand la fiche GLPI porte une autre adresse MAC (carte réseau
+        // non déclarée, station d'accueil…) : voir GlpiClient::collect().
         $glpiOut = null;
         $inGlpi = 0;
         if ($glpi !== null) {
             $byMac = $glpi['glpi']['macs'] ?? [];
+            $byName = $glpi['glpi']['by_name'] ?? [];
+            $learnedNames = [];
+            foreach ($switches as $sw) {
+                foreach ($sw['ports'] as $p) {
+                    foreach ($p['lldp'] as $nb) {
+                        $cid = AosCxClient::normMac((string) ($nb['chassis_id'] ?? ''));
+                        if (($nb['name'] ?? '') !== '' && preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $cid)) {
+                            $learnedNames[$cid] ??= $nb['name'];
+                        }
+                    }
+                }
+            }
+            foreach ($wifi as $w) {
+                foreach ($w['clients'] as $c) {
+                    if (($c['name'] ?? '') !== '' && $c['name'] !== $c['mac']) {
+                        $learnedNames[$c['mac']] ??= $c['name'];
+                    }
+                }
+            }
             $seen = $best;
             foreach ($wifi as $w) {
                 foreach ($w['clients'] as $c) {
@@ -330,9 +351,15 @@ class Inventory
             }
             $macs = [];
             foreach ($history as $mac => &$h) {
-                if (isset($byMac[$mac])) {
-                    $macs[$mac] = $byMac[$mac];
-                    $h['glpi_name'] = $byMac[$mac]['name'];
+                $asset = $byMac[$mac] ?? null;
+                $byNameOnly = false;
+                if ($asset === null && isset($learnedNames[$mac])) {
+                    $asset = $byName[strtolower(trim($learnedNames[$mac]))] ?? null;
+                    $byNameOnly = $asset !== null;
+                }
+                if ($asset !== null) {
+                    $macs[$mac] = $byNameOnly ? $asset + ['by_name' => true] : $asset;
+                    $h['glpi_name'] = $asset['name'];
                     $inGlpi += isset($seen[$mac]) ? 1 : 0;
                 }
             }

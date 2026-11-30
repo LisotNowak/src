@@ -109,6 +109,11 @@
     #aruba-app .glpi a{color:var(--accent);font-weight:650;text-decoration:none}
     #aruba-app .glpi a:hover{text-decoration:underline}
     #aruba-app .glpi.none{color:var(--muted)}
+    #aruba-app .glpi-mismatch{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;font-size:11.5px;
+      font-weight:650;color:#9a5b00;background:#fff3da;border:1px solid #e6b45c}
+    @media (prefers-color-scheme:dark){ #aruba-app .glpi-mismatch{color:#ffcf7a;background:#3a2c10;border-color:#7a5a1e} }
+    :root[data-theme="dark"] #aruba-app .glpi-mismatch{color:#ffcf7a;background:#3a2c10;border-color:#7a5a1e}
+    :root[data-theme="light"] #aruba-app .glpi-mismatch{color:#9a5b00;background:#fff3da;border-color:#e6b45c}
     #aruba-app a.glpi-a{color:var(--accent);font-weight:600;text-decoration:none}
     #aruba-app a.glpi-a:hover{text-decoration:underline}
     /* chemin réseau d'un résultat : switchs, ports, borne… jusqu'à l'appareil */
@@ -272,6 +277,11 @@
             <div id="wifi"></div>
         </section>
 
+        <section class="view" id="v-glpi">
+            <div class="muted" style="font-size:12.5px;margin-bottom:14px">MAC réseau non déclarée sur la fiche GLPI correspondante — à corriger dans GLPI.</div>
+            <div id="glpi-anomalies"></div>
+        </section>
+
         <section class="view" id="v-historique">
             <div class="hist-tabs" id="htabs">
                 <button type="button" data-t="moves" class="on"><i class="fas fa-shuffle me-1"></i>Déplacements</button>
@@ -355,13 +365,14 @@ const CSRF_REFRESH = '{{ csrf_token('aruba_refresh')|e('js') }}';
     }
 
     /* ---------------- navigation ---------------- */
-    const VIEWS = ["overview","ports","search","map","wifi","historique"];
+    const VIEWS = ["overview","ports","search","map","wifi","historique","glpi"];
     function show(v){
       if(!VIEWS.includes(v)) v = "overview";
       document.querySelectorAll("[data-aruba-view]").forEach(a=>a.classList.toggle("active", a.dataset.arubaView===v));
       document.querySelectorAll("#aruba-app .view").forEach(s=>s.classList.toggle("on", s.id==="v-"+v));
       if(v==="map") drawMap();
       if(v==="historique") loadHist();
+      if(v==="glpi") renderGlpiAnomalies();
       history.replaceState(null,"","#"+v);
     }
     window.addEventListener("hashchange", ()=>show(location.hash.slice(1)));
@@ -475,9 +486,12 @@ const CSRF_REFRESH = '{{ csrf_token('aruba_refresh')|e('js') }}';
       return `<span title="Équipements raccordés qui s'annoncent sur le réseau (protocole LLDP)">${parts.length ? "Raccordés : "+parts.join(", ") : "Aucun équipement annoncé"}</span>`;
     }
 
+    // appareils retrouvés dans GLPI par leur nom (pas par MAC) : la fiche GLPI ne déclare pas la MAC vue sur le réseau
+    const glpiMismatches = ()=>[...GLPI].filter(([,g])=>g.by_name).map(([mac,g])=>({mac, ...g}));
     function renderOverview(){
       const sm = S.summary||{};
       const ap = S.topology.nodes.filter(n=>n.kind==="ap").length;
+      const mismatches = S.glpi && !S.glpi.error ? glpiMismatches() : [];
       $("#kpis").innerHTML = [
         [`${sm.switches_ok??0}/${sm.switches??0}`,"switchs joignables"],
         [`${sm.ports_up??0}/${sm.ports_total??0}`,"ports actifs"],
@@ -486,7 +500,9 @@ const CSRF_REFRESH = '{{ csrf_token('aruba_refresh')|e('js') }}';
         [S.topology.links.filter(l=>!l.a.startsWith("ext:")&&!l.b.startsWith("ext:")).length,"liens entre switchs"],
         ...((S.wifi||[]).length ? [[sm.wifi_clients??0,"clients Wi-Fi"]] : []),
         ...(S.glpi ? [S.glpi.error ? ["—","GLPI injoignable"] : [sm.glpi_matched??0,"appareils retrouvés dans GLPI"]] : []),
-      ].map(([v,l])=>`<div class="kpi"><b>${esc(v)}</b><span>${l}</span></div>`).join("");
+        ...(S.glpi && !S.glpi.error ? [[mismatches.length, "écarts GLPI", "kpi-glpi"]] : []),
+      ].map(([v,l,id])=>`<div class="kpi"${id?` id="${id}" style="cursor:pointer"`:""}><b>${esc(v)}</b><span>${l}</span></div>`).join("");
+      $("#kpi-glpi")?.addEventListener("click", ()=>show("glpi"));
       $("#cards").innerHTML = S.switches.map(s=>{
         const st = s.stats||{}; const pct = st.ports_total ? Math.round(100*st.ports_up/st.ports_total) : 0;
         return `<div class="ax-card ${s.error?"err":""}" data-id="${esc(s.id)}">
@@ -666,24 +682,52 @@ const CSRF_REFRESH = '{{ csrf_token('aruba_refresh')|e('js') }}';
       }
       for(const [mac,g] of GLPI) if(g.name && !NAMES.has(mac)) NAMES.set(mac, g.name);
     }
+    // trouvé par le nom (LLDP/Wi-Fi) et non par la MAC : la fiche GLPI ne déclare pas cette adresse MAC
+    // (carte réseau non déclarée, station d'accueil…) — affiché en clair, pas juste en info-bulle, pour
+    // que ça se voie sans avoir à survoler
+    const glpiWarn = (g, mac)=>g.by_name ? ` <span class="glpi-mismatch" title="Trouvé par correspondance de nom : cette fiche GLPI ne déclare pas la MAC ${esc(mac)}"><i class="fas fa-triangle-exclamation"></i> MAC ${esc(mac)} absente de la fiche GLPI</span>` : "";
     // nom de l'appareil, en lien vers sa fiche GLPI quand il y en a une
     const glpiLink = (mac, label)=>{ const g=GLPI.get(mac);
-      return g ? `<a href="${esc(g.url)}" target="_blank" rel="noopener" class="glpi-a">${esc(label||g.name)}</a>` : esc(label||""); };
+      return g ? `<a href="${esc(g.url)}" target="_blank" rel="noopener" class="glpi-a">${esc(label||g.name)}</a>${glpiWarn(g, mac)}` : esc(label||""); };
     const glpiUser = mac=>{ const g=GLPI.get(mac); return g ? g.user||g.contact : ""; };
     // fiche GLPI en lignes de tableau (panneau d'information de la carte)
     function glpiRows(mac){
       const g = GLPI.get(mac); if(!g) return "";
       return [["GLPI", `<a href="${esc(g.url)}" target="_blank" rel="noopener" class="glpi-a">${esc(g.type_label)} ${esc(g.name)}</a>`],
-        ["Utilisateur", esc(g.user||g.contact)], ["Modèle", esc(g.model)], ["N° de série", esc(g.serial)], ["Lieu", esc(g.location)]]
-        .filter(r=>r[1]).map(r=>`<tr><td class="muted">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
+        ["Utilisateur", esc(g.user||g.contact)], ["Modèle", esc(g.model)], ["N° de série", esc(g.serial)], ["Lieu", esc(g.location)],
+        g.by_name ? ["⚠", `<span class="glpi-mismatch"><i class="fas fa-triangle-exclamation"></i> MAC ${esc(mac)} absente de la fiche GLPI (trouvé par nom, à ajouter dans GLPI)</span>`] : null]
+        .filter(r=>r && r[1]).map(r=>`<tr><td class="muted">${r[0]}</td><td>${r[1]}</td></tr>`).join("");
     }
     const glpiText = mac=>{ const g=GLPI.get(mac); return g ? [g.name,g.user,g.contact,g.serial,g.model].join(" ").toLowerCase() : ""; };
+    // écarts GLPI : appareils retrouvés par le nom (LLDP/Wi-Fi) dont la MAC vue sur le réseau n'est
+    // déclarée sur aucun port/composant de leur fiche — voir Inventory::build() côté serveur
+    function renderGlpiAnomalies(){
+      const el = $("#glpi-anomalies");
+      if(!S.glpi) { el.innerHTML = `<div class="empty">GLPI n'est pas configuré (Gestion switch &gt; Configuration).</div>`; return; }
+      if(S.glpi.error) { el.innerHTML = `<div class="err-msg">GLPI injoignable : ${esc(errFr(S.glpi.error))}</div>`; return; }
+      const rows = glpiMismatches();
+      if(!rows.length) { el.innerHTML = `<div class="empty">Aucun écart : toutes les fiches GLPI retrouvées correspondent par adresse MAC.</div>`; return; }
+      const locOf = mac=>{
+        const m = S.macs.find(x=>x.mac===mac);
+        if(m) return `<a href="#" data-sw="${esc(m.switch)}" data-p="${esc(m.port)}" style="color:var(--accent)">${esc(m.switch_name)} · ${esc(m.port)}</a>`;
+        for (const w of (S.wifi||[])) for (const c of w.clients) if (c.mac===mac) return `<span class="muted">Wi-Fi · borne ${esc(c.ap)}</span>`;
+        return `<span class="muted">non vu actuellement</span>`;
+      };
+      el.innerHTML = `<div class="panel"><div class="note">${rows.length} écart${rows.length>1?"s":""}.</div>
+        <div class="scroll" style="max-height:none"><table>
+        <thead><tr><th>Fiche GLPI</th><th>Type</th><th>Utilisateur</th><th>MAC dans GLPI</th><th>MAC vue sur le réseau</th><th>Localisation actuelle</th></tr></thead><tbody>${
+        rows.map(r=>`<tr><td><a href="${esc(r.url)}" target="_blank" rel="noopener" class="glpi-a">${esc(r.name)}</a></td>
+          <td class="muted">${esc(r.type_label)}</td><td>${esc(r.user||r.contact)}</td>
+          <td class="mono">${r.registered_macs?.length ? r.registered_macs.map(esc).join("<br>") : `<span class="muted">aucune</span>`}</td>
+          <td class="mono">${esc(r.mac)}</td><td>${locOf(r.mac)}</td></tr>`).join("")}</tbody></table></div></div>`;
+      el.querySelectorAll("a[data-sw]").forEach(a=>a.onclick=e=>{ e.preventDefault(); gotoPort(a.dataset.sw,a.dataset.p); });
+    }
     function glpiLine(mac){
       if(!S.glpi || S.glpi.error) return "";
       const g = GLPI.get(mac);
       // une MAC aléatoire (téléphone, PC en Wi-Fi privé) ne peut pas être dans GLPI
       if(!g) return parseInt(hexOf(mac)[1]||"0",16)&2 ? "" : `<div class="glpi none"><i class="fas fa-box-archive"></i>Absent de GLPI</div>`;
-      return `<div class="glpi"><i class="fas fa-box-archive"></i><a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.type_label)} ${esc(g.name)}</a>${
+      return `<div class="glpi"><i class="fas fa-box-archive"></i><a href="${esc(g.url)}" target="_blank" rel="noopener">${esc(g.type_label)} ${esc(g.name)}</a>${glpiWarn(g, mac)}${
         [g.user||g.contact, g.model, g.serial?"n° de série "+g.serial:"", g.location].filter(Boolean).map(x=>" · "+esc(x)).join("")}</div>`;
     }
     function wifiLine(c){
