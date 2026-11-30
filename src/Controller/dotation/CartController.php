@@ -4,6 +4,7 @@ namespace App\Controller\dotation;
 
 use App\Entity\dotation\Article;
 use App\Entity\User;
+use App\Service\dotation\BeneficiaireDotation;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Routing\Attribute\Route;
@@ -14,33 +15,33 @@ use Symfony\Component\HttpFoundation\Session\SessionInterface;
 class CartController extends AbstractController
 {
     #[Route('/dota/set-target-user', name: 'set_target_user', methods: ['POST'])]
-    public function setTargetUser(Request $request, SessionInterface $session, EntityManagerInterface $entityManager): Response
+    public function setTargetUser(Request $request, SessionInterface $session, EntityManagerInterface $entityManager, BeneficiaireDotation $beneficiaireDotation): Response
     {
         $this->denyAccessUnlessGranted('ROLE_ADM_DOTA');
-
-        if (!$this->isGranted('ROLE_ADMIN')) {
-            return $this->json(['success' => false], 403);
-        }
 
         $data = json_decode($request->getContent(), true);
         $targetId = $data['target_user_id'] ?? null;
 
-        if (!$targetId) {
-            $session->remove('target_user_id');
-            return $this->json(['success' => true]);
+        $cible = null;
+        if ($targetId) {
+            $cible = $entityManager->getRepository(User::class)->find($targetId);
+            if (!$cible) {
+                return $this->json(['success' => false, 'message' => 'Utilisateur introuvable'], 404);
+            }
         }
 
-        $user = $entityManager->getRepository(User::class)->find($targetId);
-        if (!$user) {
-            return $this->json(['success' => false, 'message' => 'Utilisateur introuvable'], 404);
+        // Le panier appartient au bénéficiaire : on le vide quand on change de personne
+        $ancienneCibleId = $beneficiaireDotation->getCible()?->getId();
+        $beneficiaireDotation->setCible($cible);
+        if ($ancienneCibleId !== $beneficiaireDotation->getCible()?->getId()) {
+            $session->remove('cart');
         }
 
-        $session->set('target_user_id', $targetId);
         return $this->json(['success' => true]);
     }
 
     #[Route('/dota/addToCart', name: 'add_to_cart', methods: ['POST'])]
-    public function addToCart(EntityManagerInterface $entityManager, Request $request, SessionInterface $session): Response
+    public function addToCart(EntityManagerInterface $entityManager, Request $request, SessionInterface $session, BeneficiaireDotation $beneficiaireDotation): Response
     {
         if (!$this->isGranted('ROLE_ADM_DOTA') && !$this->isGranted('ROLE_USER_DOTA')) {
             return $this->redirectToRoute('app_accueil');
@@ -51,28 +52,10 @@ class CartController extends AbstractController
         $size = $request->request->get('size');
         $color = $request->request->get('color');
 
-        $targetUser = null;
-        if ($this->isGranted('ROLE_ADMIN')) {
-            $targetId = $request->request->get('target_user_id') ?? $session->get('target_user_id');
-            if ($targetId) {
-                $targetUser = $entityManager->getRepository(User::class)->find($targetId);
-                if ($targetUser) {
-                    $session->set('target_user_id', $targetId);
-                }
-            }
-        }
-
-        $user = $this->getUser();
-        $userPoints = $targetUser ? (int)$targetUser->getPointDotation() : ($user ? (int) $user->getPointDotation() : 0);
+        $userPoints = $beneficiaireDotation->getPointsDisponibles();
+        $pointsInCart = $beneficiaireDotation->getPointsPanier();
 
         $cart = $session->get('cart', []);
-
-        $pointsInCart = 0;
-        foreach ($cart as $it) {
-            $qtyIt = isset($it['quantite']) ? (int)$it['quantite'] : 1;
-            $ptIt  = isset($it['point']) ? (int)$it['point'] : 0;
-            $pointsInCart += $qtyIt * $ptIt;
-        }
 
         $product = $entityManager->getRepository(Article::class)->find($productId);
         if (!$product) {
@@ -170,7 +153,7 @@ class CartController extends AbstractController
     }
 
     #[Route('/dota/updateCart', name: 'update_cart', methods: ['POST'])]
-    public function updateCart(Request $request, SessionInterface $session): Response
+    public function updateCart(Request $request, SessionInterface $session, BeneficiaireDotation $beneficiaireDotation): Response
     {
         if (!$this->isGranted('ROLE_ADM_DOTA') && !$this->isGranted('ROLE_USER_DOTA')) {
             return $this->redirectToRoute('app_accueil');
@@ -185,8 +168,7 @@ class CartController extends AbstractController
         $cartKey = $productId . '_' . $size . '_' . $color;
 
         if (isset($cart[$cartKey]) && $quantity > 0) {
-            $user = $this->getUser();
-            $userPoints = $user ? (int)$user->getPointDotation() : 0;
+            $userPoints = $beneficiaireDotation->getPointsDisponibles();
 
             $pointsInCart = 0;
             foreach ($cart as $key => $it) {

@@ -15,9 +15,9 @@
                     {% set totalPoints = totalPoints + (article.point * article.quantite) %}
                 {% endfor %}
             {% endfor %}
-            {% set remaining = (app.user.pointDotation - totalPoints) < 0 ? 0 : (app.user.pointDotation - totalPoints) %}
+            {% set remaining = (dota.pointsDisponibles - totalPoints) < 0 ? 0 : (dota.pointsDisponibles - totalPoints) %}
             <div>
-                <div><span class="mr-2">Points disponibles : </span><strong id="totalPoints" data-value="{{ app.user.pointDotation }}">{{ app.user.pointDotation }} Points</strong></div>
+                <div><span class="mr-2">Points disponibles : </span><strong id="totalPoints" data-value="{{ dota.pointsDisponibles }}">{{ dota.pointsDisponibles }} Points</strong></div>
                 <div class="text-muted small">Points dans le panier : <span id="pointsInCart" data-value="{{ totalPoints }}">{{ totalPoints }} Points</span></div>
                 <div class="mt-1"><strong>Points restants : <span id="pointsRemaining" data-value="{{ remaining }}">{{ remaining }} Points</span></strong></div>
             </div>
@@ -139,12 +139,21 @@
                 <hr>
 
                 <div id="alert-points" class="alert alert-danger mt-2" style="display: none;">
-                    Vous n'avez pas assez de points pour valider ce panier.
+                    {% if dota.cible %}
+                        {{ ((dota.cible.prenom ~ ' ' ~ dota.cible.nom)|trim) ?: dota.cible.email }} n'a pas assez de points pour valider ce panier.
+                    {% else %}
+                        Vous n'avez pas assez de points pour valider ce panier.
+                    {% endif %}
                 </div>
 
                 <form method="POST" action="{{ path('valider_panier') }}" id="form-valider">
                     <button class="btn btn-primary mt-2" type="submit" id="btn-valider">
-                        <i class="fas fa-shopping-bag pr-2"></i> Valider le panier
+                        <i class="fas fa-shopping-bag pr-2"></i>
+                        {% if dota.cible %}
+                            Valider la commande pour {{ ((dota.cible.prenom ~ ' ' ~ dota.cible.nom)|trim) ?: dota.cible.email }}
+                        {% else %}
+                            Valider le panier
+                        {% endif %}
                     </button>
                 </form>
             </div>
@@ -154,7 +163,7 @@
 
 <br><br>
 
-<div id="points-disponibles" data-points="{{ app.user.pointDotation }}"></div>
+<div id="points-disponibles" data-points="{{ dota.pointsDisponibles }}"></div>
 
 {# Modal évaluation Teams — DÉSACTIVÉ (commenter/décommenter pour réactiver) #}
 {#

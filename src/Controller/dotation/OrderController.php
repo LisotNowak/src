@@ -12,6 +12,7 @@ use App\Entity\dotation\AssociationCouleursArticle;
 use App\Entity\dotation\Taille;
 use App\Entity\dotation\Couleur;
 use App\Entity\User;
+use App\Service\dotation\BeneficiaireDotation;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Routing\Attribute\Route;
@@ -23,47 +24,61 @@ use Symfony\Component\HttpFoundation\JsonResponse;
 class OrderController extends AbstractController
 {
     #[Route('/dota/validerPanier', name: 'valider_panier', methods: ['POST'])]
-    public function validerPanier(SessionInterface $session, EntityManagerInterface $entityManager): Response
+    public function validerPanier(SessionInterface $session, EntityManagerInterface $entityManager, BeneficiaireDotation $beneficiaireDotation): Response
     {
         if (!$this->isGranted('ROLE_ADM_DOTA') && !$this->isGranted('ROLE_USER_DOTA')) {
             return $this->redirectToRoute('app_accueil');
         }
 
-        $user = $this->getUser();
         $panier = $session->get('cart', []);
+        $targetUser = $beneficiaireDotation->getCible();
+        // Utilisateur pour qui la commande est passée et dont les points sont déduits
+        $userToDeduct = $beneficiaireDotation->getBeneficiaire();
 
-        if (!$user || empty($panier)) {
+        if (!$userToDeduct || empty($panier)) {
             $this->addFlash('error', 'Erreur : le panier est vide ou l\'utilisateur n\'est pas connecté.');
             return $this->redirectToRoute('app_panier_dota');
         }
 
-        $targetId = $session->get('target_user_id');
-        $targetUser = null;
-        if ($this->isGranted('ROLE_ADMIN') && $targetId) {
-            $targetUser = $entityManager->getRepository(User::class)->find($targetId);
-        }
-
-        // Déterminer l'utilisateur dont les points doivent être déduits
-        $userToDeduct = $targetUser ?? $user;
-
-        date_default_timezone_set('Europe/Paris');
-
-        $commande = new Commande();
-        $commande->setUserMail($targetUser ? $targetUser->getEmail() : $user->getEmail());
-        $commande->setDate((new \DateTime())->format('Y-m-d H:i:s'));
-        $commande->setNomEtat('Validée');
-
-        $entityManager->persist($commande);
-        $entityManager->flush();
-
-        // Calculer le total des points du panier
+        // Calculer le total des points du panier à partir des articles en base
+        $lignes = [];
         $totalPoints = 0;
-
         foreach ($panier as $item) {
             $article = $entityManager->getRepository(Article::class)->find($item['id']);
             if (!$article) {
                 continue;
             }
+            $quantite = max(1, (int) $item['quantite']);
+            $lignes[] = [$article, $item, $quantite];
+            $totalPoints += (int) $article->getPoint() * $quantite;
+        }
+
+        if (empty($lignes)) {
+            $session->remove('cart');
+            $this->addFlash('error', 'Les articles du panier n\'existent plus, le panier a été vidé.');
+            return $this->redirectToRoute('app_panier_dota');
+        }
+
+        $currentPoints = (int) ($userToDeduct->getPointDotation() ?? 0);
+        if ($totalPoints > $currentPoints) {
+            $this->addFlash('error', sprintf(
+                'Points insuffisants : le panier coûte %d points, %s n\'en a que %d.',
+                $totalPoints,
+                $targetUser ? $this->nomUtilisateur($targetUser) : 'vous',
+                $currentPoints
+            ));
+            return $this->redirectToRoute('app_panier_dota');
+        }
+
+        date_default_timezone_set('Europe/Paris');
+
+        $commande = new Commande();
+        $commande->setUserMail($userToDeduct->getEmail());
+        $commande->setDate((new \DateTime())->format('Y-m-d H:i:s'));
+        $commande->setNomEtat('Validée');
+        $entityManager->persist($commande);
+
+        foreach ($lignes as [$article, $item, $quantite]) {
             $tailleEntity = $entityManager->getRepository(Taille::class)->findOneBy(['nom' => $item['taille']]);
             $couleurEntity = $entityManager->getRepository(Couleur::class)->findOneBy(['nom' => $item['couleur']]);
 
@@ -72,29 +87,31 @@ class OrderController extends AbstractController
             $associationCommandeArticle->setArticle($article);
             $associationCommandeArticle->setTaille($tailleEntity);
             $associationCommandeArticle->setCouleur($couleurEntity);
-            $associationCommandeArticle->setNb($item['quantite']);
-
-            // Ajouter au total des points
-            $totalPoints += $article->getPoint() * $item['quantite'];
+            $associationCommandeArticle->setNb($quantite);
 
             $entityManager->persist($associationCommandeArticle);
         }
 
-        // Déduire les points du compte de l'utilisateur
-        $currentPoints = $userToDeduct->getPointDotation() ?? 0;
-        $newPoints = max(0, $currentPoints - $totalPoints);
-        $userToDeduct->setPointDotation($newPoints);
+        // Déduire les points du compte du bénéficiaire
+        $userToDeduct->setPointDotation($currentPoints - $totalPoints);
 
         $entityManager->persist($userToDeduct);
         $entityManager->flush();
 
         $session->remove('cart');
         if ($targetUser) {
-            $session->remove('target_user_id');
+            $beneficiaireDotation->setCible(null);
+            $this->addFlash('success', sprintf('La commande pour %s a été validée avec succès (%d points déduits).', $this->nomUtilisateur($targetUser), $totalPoints));
+        } else {
+            $this->addFlash('success', 'Votre panier a été validé avec succès.');
         }
 
-        $this->addFlash('success', 'Votre panier a été validé avec succès.');
         return $this->redirectToRoute('app_panier_dota');
+    }
+
+    private function nomUtilisateur(User $user): string
+    {
+        return trim(($user->getPrenom() ?? '') . ' ' . ($user->getNom() ?? '')) ?: $user->getEmail();
     }
 
     #[Route('/dota/mes-commandes', name: 'app_mes_commandes_dota')]
@@ -354,14 +371,32 @@ class OrderController extends AbstractController
     public function repasserCommande(
         int $id,
         EntityManagerInterface $entityManager,
-        SessionInterface $session
+        SessionInterface $session,
+        BeneficiaireDotation $beneficiaireDotation
     ): Response {
+        if (!$this->isGranted('ROLE_ADM_DOTA') && !$this->isGranted('ROLE_USER_DOTA')) {
+            return $this->redirectToRoute('app_accueil');
+        }
 
         $commande = $entityManager->getRepository(Commande::class)->find($id);
 
         if (!$commande) {
             $this->addFlash('error', 'Commande introuvable.');
             return $this->redirectToRoute('app_mes_commandes_dota');
+        }
+
+        // Le panier rechargé appartient au titulaire de la commande
+        if ($commande->getUserMail() === $this->getUser()?->getEmail()) {
+            $beneficiaireDotation->setCible(null);
+        } elseif ($this->isGranted('ROLE_ADM_DOTA')) {
+            $titulaire = $entityManager->getRepository(User::class)->findOneBy(['email' => $commande->getUserMail()]);
+            if (!$titulaire) {
+                $this->addFlash('error', 'Le titulaire de cette commande est introuvable.');
+                return $this->redirectToRoute('app_mes_commandes_dota');
+            }
+            $beneficiaireDotation->setCible($titulaire);
+        } else {
+            throw $this->createAccessDeniedException('Cette commande ne vous appartient pas.');
         }
 
         $assocs = $entityManager->getRepository(AssociationCommandeArticle::class)

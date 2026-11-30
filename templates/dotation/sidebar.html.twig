@@ -10,13 +10,20 @@
         <small class="text-muted">Connecté en tant :</small><br>
         <strong>{{ currentUser ? currentUser.email : 'Invité' }}</strong>
         <div class="small text-muted">Points : {{ currentUser ? currentUser.pointDotation : 0 }} P</div>
-        {% if is_granted('ROLE_ADMIN') %}
+        {% if is_granted('ROLE_ADM_DOTA') %}
+          {% set cibleId = dota.cible ? dota.cible.id : null %}
           <div class="mt-2">
             <small class="text-muted">Commander pour :</small>
-            <select id="targetUserSelect" class="form-control form-control-sm">
+            <select id="targetUserSelect" class="form-control form-control-sm {% if cibleId %}border-warning border-3 fw-bold{% endif %}"
+                    data-cart-count="{{ app.session.get('cart', [])|length }}">
               <option value="">-- Moi-même --</option>
-              {% for u in listeUsers %}
-                <option value="{{ u.id }}">{{ u.email }}</option>
+              {% for u in listeUsers|default([]) %}
+                {% if u.id != currentUser.id %}
+                  {% set nomU = (u.nom ~ ' ' ~ u.prenom)|trim %}
+                  <option value="{{ u.id }}" {% if u.id == cibleId %}selected{% endif %}>
+                    {{ nomU ?: u.email }} ({{ u.pointDotation ?? 0 }} P)
+                  </option>
+                {% endif %}
               {% endfor %}
             </select>
           </div>

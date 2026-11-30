@@ -1,0 +1,35 @@
+{# Bandeau affiché sur toutes les pages /dota quand un gestionnaire commande pour un autre utilisateur #}
+{% set cible = dota.cible %}
+{% if cible %}
+    {% set nomCible = (cible.prenom ~ ' ' ~ cible.nom)|trim %}
+    <div id="bandeauCible" class="d-flex flex-wrap align-items-center justify-content-between gap-3 px-4 py-3 shadow"
+         style="position: sticky; top: 0; z-index: 1030; background: #ff9800; color: #1a1a1a; border-bottom: 4px solid #e65100;">
+        <div class="d-flex align-items-center gap-3">
+            <i class="fas fa-user-tag fa-2x" aria-hidden="true"></i>
+            <div>
+                <div class="text-uppercase fw-bold small">Vous commandez pour</div>
+                <div class="fs-4 fw-bold lh-sm">{{ nomCible ?: cible.email }}</div>
+                {% if nomCible %}<div class="small">{{ cible.email }}</div>{% endif %}
+            </div>
+        </div>
+        <div class="d-flex align-items-center gap-4 fs-5">
+            <div>Points : <strong>{{ dota.pointsDisponibles }} P</strong></div>
+            <div>Panier : <strong id="bandeauPointsPanier">{{ dota.pointsPanier }} P</strong></div>
+            <div>Restants : <strong id="bandeauPointsRestants">{{ dota.pointsRestants }} P</strong></div>
+        </div>
+        <button type="button" id="btnQuitterCible" class="btn btn-dark">
+            <i class="fas fa-undo me-1" aria-hidden="true"></i> Revenir à moi-même
+        </button>
+    </div>
+    <script>
+        document.getElementById('btnQuitterCible').addEventListener('click', function () {
+            if (document.getElementById('bandeauPointsPanier').textContent.trim() !== '0 P'
+                && !confirm('Le panier de {{ (nomCible ?: cible.email)|e('js') }} sera vidé. Continuer ?')) return;
+            fetch("{{ path('set_target_user') }}", {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                body: JSON.stringify({ target_user_id: '' })
+            }).then(function () { window.location.reload(); });
+        });
+    </script>
+{% endif %}

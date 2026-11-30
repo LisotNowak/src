@@ -53,9 +53,9 @@ class AdminController extends AbstractController
             'listeAssociationCouleursArticle' => $listeAssociationCouleursArticle,
         ];
 
-        // if ($this->isGranted('ROLE_ADMIN')) {
-        //     $params['listeUsers'] = $entityManager->getRepository(User::class)->findAll();
-        // }
+        if ($this->isGranted('ROLE_ADM_DOTA')) {
+            $params['listeUsers'] = $entityManager->getRepository(User::class)->findBy([], ['nom' => 'ASC', 'prenom' => 'ASC']);
+        }
 
         return $this->render('dotation/index.html.twig', $params);
     }

@@ -29,3 +29,7 @@
 /config/aruba/secrets/
 /config/aruba/config.json
 ###< aruba ###
+
+###> uploads utilisateur (contenu runtime, ne pas versionner) ###
+/public/uploads/
+###< uploads utilisateur ###

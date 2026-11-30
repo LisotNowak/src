@@ -2,6 +2,7 @@ twig:
     file_name_pattern: '*.twig'
     globals:
         maintenance: '@App\Service\MaintenanceService'
+        dota: '@App\Service\dotation\BeneficiaireDotation'
 
 when@test:
     twig:

@@ -158,6 +158,9 @@
 
             <!-- Contenu principal -->
             <div class="flex-grow-1" id="main-content">
+                {% if app.user and app.request.pathInfo starts with '/dota' %}
+                    {% include 'dotation/_bandeau_cible.html.twig' %}
+                {% endif %}
                 {% block body %}
                     <h1>Welcome to Symfony!</h1>
                 {% endblock %}
