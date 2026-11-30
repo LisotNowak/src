@@ -27,6 +27,8 @@ class Collector
         private string $dataDir,
         /** Arguments donnés à php pour lancer la collecte : ['bin/console', 'aruba:collect'] */
         private array $collectCommand,
+        /** ARUBA_AUTO_COLLECT=0 (poste de développement) : le planificateur ne lance jamais de collecte */
+        private bool $autoAllowed = true,
     ) {
         if (!is_dir($dataDir)) {
             mkdir($dataDir, 0775, true);
@@ -163,6 +165,7 @@ class Collector
     public function autoState(): array
     {
         $cfg = $this->autoSettings();
+        $cfg['enabled'] = $cfg['enabled'] && $this->autoAllowed;
         $state = self::loadJson($this->file('auto.json'), []);
         $checked = $state['checked_at'] ?? null;
         $last = $cfg['enabled'] ? $this->autoLast($state) : null;
@@ -187,6 +190,9 @@ class Collector
         $state = self::loadJson($this->file('auto.json'), []);
         $state = ['checked_at' => time(), 'mode' => $detach ? 'boucle' : 'tache', 'pid' => getmypid()] + $state;
         self::saveJson($this->file('auto.json'), $state);
+        if (!$this->autoAllowed) {
+            return 'désactivée sur ce poste (ARUBA_AUTO_COLLECT=0)';
+        }
         if (!$cfg['enabled']) {
             return 'désactivée';
         }

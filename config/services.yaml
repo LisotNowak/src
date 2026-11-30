@@ -7,6 +7,8 @@ parameters:
     oenomanager_token: '%env(OENOMANAGER_TOKEN)%'
     uploads_directory: '%kernel.project_dir%/public/uploads/organigramme'
     images_directory: '%kernel.project_dir%/public/uploads/images'
+    # Gestion switch : collecte automatique active sauf ARUBA_AUTO_COLLECT=0 (.env.local d'un poste de développement)
+    env(ARUBA_AUTO_COLLECT): '1'
 
 services:
     # default configuration for services in *this* file
@@ -52,6 +54,7 @@ services:
         arguments:
             $dataDir: '%kernel.project_dir%/var/aruba'
             $collectCommand: ['%kernel.project_dir%/bin/console', 'aruba:collect']
+            $autoAllowed: '%env(bool:ARUBA_AUTO_COLLECT)%'
 
     App\Command\ArubaAutoCommand:
         arguments:
