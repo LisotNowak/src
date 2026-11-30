@@ -83,10 +83,10 @@ public function getAllEvents(Request $request): Response
     });
 
 
-    // Ajouter 'commentaires' vide et 'personnes' null à chaque événement API
+    // Conserver les 'commentaires' et 'personnes' renvoyés par l'API (valeurs par défaut si absents)
     $apiEvents = array_map(function ($event) {
-        $event['commentaires'] = [];
-        $event['personnes'] = null;
+        $event['commentaires'] = $event['commentaires'] ?? [];
+        $event['personnes'] = $event['personnes'] ?? null;
         return $event;
     }, $apiEvents);
 
@@ -173,10 +173,10 @@ public function getSemaine(Request $request): Response
     });
 
 
-    // Ajouter 'commentaires' vide et 'personnes' null à chaque événement API
+    // Conserver les 'commentaires' et 'personnes' renvoyés par l'API (valeurs par défaut si absents)
     $apiEvents = array_map(function ($event) {
-        $event['commentaires'] = [];
-        $event['personnes'] = null;
+        $event['commentaires'] = $event['commentaires'] ?? [];
+        $event['personnes'] = $event['personnes'] ?? null;
         return $event;
     }, $apiEvents);
 

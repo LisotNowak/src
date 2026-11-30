@@ -307,7 +307,14 @@ document.querySelector('select[name="mois"]').addEventListener('change', functio
 
                                                     
 
-                                                    <h5 class="card-title fw-bold">{{ event.label }}</h5>
+                                                    <h5 class="card-title fw-bold">
+                                                        {{ event.label }}
+                                                        {% if event.commentaires is not empty %}
+                                                            <span class="badge bg-light text-dark border ms-1" style="cursor: pointer;"
+                                                                  title="{{ event.commentaires|length }} commentaire{{ event.commentaires|length > 1 ? 's' }}"
+                                                                  data-bs-toggle="modal" data-bs-target="#modal{{ event.id }}">💬{% if event.commentaires|length > 1 %} {{ event.commentaires|length }}{% endif %}</span>
+                                                        {% endif %}
+                                                    </h5>
                                                     <h6 class="card-subtitle mb-2 text-muted">
                                                         {% if event.type == "evenement" %}
                                                             {{ event.du|date_modify('+1 hour')|date('H:i') }} - {{ event.au|date_modify('+1 hour')|date('H:i') }}
@@ -418,10 +425,13 @@ document.querySelector('select[name="mois"]').addEventListener('change', functio
                                                                         <p>Aucun opérateur</p>
                                                                     {% endif %}
 
-                                                                    {% if event.commentaires is not empty 
-                                                                        and event.commentaires[0] is defined 
-                                                                        and event.commentaires[0]['contenu'] is defined %}
-                                                                        <p><strong>Commentaire :</strong><br>{{ event.commentaires[0]['contenu'] }}</p>
+                                                                    {% if event.commentaires is not empty %}
+                                                                        <p class="mb-1"><strong>Commentaire{{ event.commentaires|length > 1 ? 's' }} :</strong></p>
+                                                                        {% for commentaire in event.commentaires %}
+                                                                            {% if commentaire.contenu is defined and commentaire.contenu is not empty %}
+                                                                                <p class="border-start border-3 ps-2">{{ commentaire.contenu|e|nl2br }}</p>
+                                                                            {% endif %}
+                                                                        {% endfor %}
                                                                     {% endif %}
 
 
